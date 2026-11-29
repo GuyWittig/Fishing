@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fishing Forecast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+/*
+VOICE: a skipper's briefing — practical, calm, numbers first.
+IDEA: a tide chart / marine almanac page for the week ahead.
+PICTURE: the selected day's tide curve with daylight, bite windows and highs/lows on it.
+COLOUR and TYPE: deep ocean navy, sea teal, float-orange accent; Barlow Condensed headings, Barlow body.
+LAYOUT: header band with location → 7-day strip → day detail (verdict, stats, tide chart, wind/sea chart, hourly table).
+*/
+:root{color-scheme:light dark;
+ --bg:light-dark(#f3f6f6,#08131a);--card:light-dark(#ffffff,#0f1f29);--ink:light-dark(#0c1d26,#e4eef1);
+ --mute:light-dark(#5a6d75,#8fa5ad);--line:light-dark(#dce5e7,#1d3240);--navy:#0b2a3c;--sea:light-dark(#127585,#3fb3c4);
+ --seafill:light-dark(rgba(18,117,133,.16),rgba(63,179,196,.18));--accent:#ff6a2b;--night:light-dark(rgba(11,42,60,.07),rgba(0,0,0,.35));
+ --good:light-dark(#1d8a4e,#43c47c);--fair:light-dark(#b07a00,#e2b23c);--poor:light-dark(#c2412d,#ef6b55)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0;text-wrap:balance}
+button{font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+header{background:var(--navy);color:#e9f4f6;padding:22px 0 20px}
+.top{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between}
+.brand{font:600 15px "Barlow Condensed";letter-spacing:.02em;color:#8fd3dd;display:flex;align-items:center;gap:8px}
+#locName{font-size:clamp(32px,5vw,50px);font-weight:700;color:#fff;margin-top:4px}
+#locMeta{color:#a9c4cb;font-size:14px;margin-top:4px}
+.btn{min-height:44px;padding:0 18px;white-space:nowrap;border-radius:10px;border:0;background:var(--accent);color:#1b0d05;font-weight:600}
+.btn.ghost{background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff}
+.btn.plain{background:var(--card);border:1px solid var(--line);color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.chip{display:flex;align-items:center;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);border-radius:999px;overflow:hidden}
+.chip.on{background:#fff;color:var(--navy);border-color:#fff}
+.chip button{background:none;border:0;color:inherit;min-height:40px;padding:0 6px 0 14px}
+.chip .x{padding:0 12px 0 6px;opacity:.6;font-size:18px}.chip .x:hover{opacity:1}
+.chips .hint{font-size:14px;color:#a9c4cb;align-self:center}
+.days{display:grid;grid-template-columns:repeat(7,minmax(118px,1fr));gap:10px;overflow-x:auto;padding:18px 0 6px;scroll-snap-type:x mandatory}
+.day{scroll-snap-align:start;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:12px;display:grid;gap:6px}
+.day.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+.day .d{font:600 17px "Barlow Condensed"}
+.day .sc{display:flex;align-items:baseline;gap:6px}.day .sc b{font:700 30px "Barlow Condensed"}
+.day small{color:var(--mute);font-size:13px;display:flex;justify-content:space-between;gap:6px;white-space:nowrap}
+.bar{height:5px;border-radius:3px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%}
+.g-good{color:var(--good)}.g-fair{color:var(--fair)}.g-poor{color:var(--poor)}
+.bg-good{background:var(--good)}.bg-fair{background:var(--fair)}.bg-poor{background:var(--poor)}
+section{margin:22px 0}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:clamp(16px,2.4vw,26px)}
+.head{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;justify-content:space-between;margin-bottom:14px}
+.head h2{font-size:clamp(26px,3.4vw,36px)}
+.verdict{font-size:17px;color:var(--mute);margin:6px 0 0;max-width:70ch}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:16px 0}
+.stat{background:var(--card);padding:10px 12px;box-shadow:0 0 0 .5px var(--line)}.stat span{display:block;color:var(--mute);font-size:13px}
+.stat b{font:600 22px "Barlow Condensed";white-space:nowrap}.stat em{font-style:normal;color:var(--mute);font-size:14px;margin-left:4px}
+.grid2{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:22px}
+.fig{position:relative;min-height:300px}.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.fig.short{min-height:240px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:8px}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.best{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.best li{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:start;padding:10px 12px;border-radius:12px;background:var(--seafill)}
+.best .t{font:700 20px "Barlow Condensed";white-space:nowrap}.best .why{font-size:14px;color:var(--mute)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:15px;margin:0}.kv dt{color:var(--mute)}.kv dd{margin:0;text-align:right;white-space:nowrap}
+h3{font-size:20px;margin:0 0 10px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-weight:600;color:var(--mute);font-size:13px}th:first-child,td:first-child{text-align:left}
+tr.night td{color:var(--mute)}
+.arrow{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:4px}
+.note{font-size:13px;color:var(--mute)}
+.links{display:flex;flex-wrap:wrap;gap:10px}
+.links a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-decoration:none;font-weight:500}
+.hrsel{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:14px;color:var(--mute)}
+.hrsel select{font:inherit;font-size:16px;min-height:40px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.buoys{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.buoy{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:6px}
+.buoy h4{margin:0;font:600 19px "Barlow Condensed"}.buoy .sub{font-size:13px;color:var(--mute)}
+.buoy .big{font:700 34px "Barlow Condensed";line-height:1}.buoy .big em{font:500 15px Barlow;font-style:normal;color:var(--mute);margin-left:4px}
+.buoy dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0;font-size:14px}.buoy dt{color:var(--mute)}.buoy dd{margin:0;text-align:right;white-space:nowrap}
+.buoy svg{width:100%;height:44px;display:block}
+.buoy a{font-size:14px;color:var(--sea)}
+.status{padding:40px 0;text-align:center;color:var(--mute)}
+.err{color:var(--poor)}
+/* map dialog */
+.modal{position:fixed;inset:0;background:rgba(3,12,18,.6);display:none;z-index:1000;padding:max(2vw,10px)}
+.modal.open{display:grid;place-items:center}
+.sheet{background:var(--card);color:var(--ink);border-radius:16px;width:min(1100px,100%);height:min(760px,100%);display:grid;grid-template-columns:minmax(0,1fr) 320px;overflow:hidden}
+#map{height:100%;min-height:300px;background:#aac}
+.side{padding:18px;display:flex;flex-direction:column;gap:12px;overflow:auto;border-left:1px solid var(--line)}
+.side input{width:100%;font:inherit;font-size:16px;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.side label{font-size:13px;color:var(--mute)}
+.results{display:grid;gap:4px}.results button{text-align:left;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--ink)}
+.results small{color:var(--mute)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row .btn{flex:1}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 12px 10px 16px;border-radius:12px;display:none;gap:12px;align-items:center;z-index:1100;box-shadow:0 6px 24px rgba(0,0,0,.3)}
+.toast.open{display:flex}.toast button{background:none;border:0;color:var(--accent);font-weight:600;min-height:36px}
+@media(max-width:860px){.grid2{grid-template-columns:minmax(0,1fr)}.sheet{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}.side{border-left:0;border-top:1px solid var(--line);max-height:45vh}}
+@media(max-width:600px){.days{grid-template-columns:repeat(7,128px)}table{font-size:13px}.fig{min-height:260px}}
+@media(prefers-reduced-motion:no-preference){.bar i{transition:width .5s ease}}
+</style>
+</head>
+<body>
+<header>
+ <div class="wrap">
+  <div class="top">
+   <div>
+    <div class="brand"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12c3-4 7-6 11-6 4 0 7 3 9 6-2 3-5 6-9 6-4 0-8-2-11-6z"/><path d="M2 12l-0 0M16 10.5v.01"/><path d="M2 8v8"/></svg>7-day fishing forecast</div>
+    <h1 id="locName">Sydney</h1>
+    <div id="locMeta">Loading…</div>
+   </div>
+   <div class="row">
+    <button class="btn ghost" id="saveCur" type="button">Save location</button>
+    <button class="btn" id="openMap" type="button">Change location</button>
+   </div>
+  </div>
+  <div class="chips" id="chips"></div>
+ </div>
+</header>
+
+<main class="wrap">
+ <div class="days" id="days" role="tablist" aria-label="Forecast days"></div>
+ <div id="detail"><div class="status">Fetching the forecast…</div></div>
+ <section class="panel" id="buoys"></section>
+
+ <section class="panel">
+  <h3>Check other sources for this spot</h3>
+  <div class="links" id="links"></div>
+  <p class="note">Forecast data: <a href="https://open-meteo.com/" style="color:inherit">Open-Meteo</a> (weather models incl. BOM ACCESS, ECMWF; marine wave model). Tide heights are modelled sea level, not official port predictions. Always check BOM marine warnings and the official tide tables before heading out. Map © OpenStreetMap contributors.</p>
+ </section>
+</main>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-label="Choose a location">
+ <div class="sheet">
+  <div id="map"></div>
+  <div class="side">
+   <h3 style="margin:0">Choose a location</h3>
+   <p class="note" style="margin:0">Click or tap the map to drop a pin, or search for a place.</p>
+   <form id="searchForm"><label for="q">Search</label><input id="q" type="search" placeholder="e.g. Botany Bay, Port Stephens" autocomplete="off"></form>
+   <div class="results" id="results"></div>
+   <div><label for="pinName">Name for this spot</label><input id="pinName" type="text" placeholder="Drop a pin first"></div>
+   <div class="note" id="pinCoords">No pin yet</div>
+   <div class="row">
+    <button class="btn" id="usePin" type="button" disabled>Show forecast</button>
+    <button class="btn plain" id="savePin" type="button" disabled>Save</button>
+   </div>
+   <button class="btn plain" id="closeMap" type="button">Cancel</button>
+  </div>
+ </div>
+</div>
+<div class="toast" id="toast"><span id="toastMsg"></span><button id="toastUndo" type="button">Undo</button></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const DEFAULT = {name:'Sydney, NSW', lat:-33.8568, lon:151.2153};
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fx = (n, d=0) => n == null || isNaN(n) ? '–' : Number(n).toFixed(d);
+
+/* ---------- storage ---------- */
+const store = {
+  get(k, d){ try { const v = localStorage.getItem('ff.'+k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v){ try { localStorage.setItem('ff.'+k, JSON.stringify(v)); } catch {} }
+};
+let saved = store.get('saved', []);
+let current = store.get('current', DEFAULT);
+let data = null, selDay = 0;
+let [hrFrom, hrTo] = store.get('hours', [5, 21]);
+
+/* ---------- astronomy (moon position & phase, after SunCalc by V. Agafonkin, BSD) ---------- */
+const rad = Math.PI/180, e = rad*23.4397;
+const toDays = ms => ms/864e5 - 0.5 + 2440588 - 2451545;
+const ra = (l,b) => Math.atan2(Math.sin(l)*Math.cos(e) - Math.tan(b)*Math.sin(e), Math.cos(l));
+const dec = (l,b) => Math.asin(Math.sin(b)*Math.cos(e) + Math.cos(b)*Math.sin(e)*Math.sin(l));
+function sunC(d){ const M=rad*(357.5291+0.98560028*d), C=rad*(1.9148*Math.sin(M)+0.02*Math.sin(2*M)+0.0003*Math.sin(3*M)), L=M+C+rad*102.9372+Math.PI; return {ra:ra(L,0),dec:dec(L,0)}; }
+function moonC(d){ const L=rad*(218.316+13.176396*d), M=rad*(134.963+13.064993*d), F=rad*(93.272+13.229350*d);
+  const l=L+rad*6.289*Math.sin(M), b=rad*5.128*Math.sin(F); return {ra:ra(l,b),dec:dec(l,b),dist:385001-20905*Math.cos(M)}; }
+function moonAlt(ms, lat, lon){ const d=toDays(ms), c=moonC(d), phi=rad*lat, H=rad*(280.16+360.9856235*d)+rad*lon-c.ra;
+  return Math.asin(Math.sin(phi)*Math.sin(c.dec)+Math.cos(phi)*Math.cos(c.dec)*Math.cos(H)); }
+function moonIllum(ms){ const d=toDays(ms), s=sunC(d), m=moonC(d), sd=149598000;
+  const phi=Math.acos(Math.sin(s.dec)*Math.sin(m.dec)+Math.cos(s.dec)*Math.cos(m.dec)*Math.cos(s.ra-m.ra));
+  const inc=Math.atan2(sd*Math.sin(phi), m.dist-sd*Math.cos(phi));
+  const ang=Math.atan2(Math.cos(s.dec)*Math.sin(s.ra-m.ra), Math.sin(s.dec)*Math.cos(m.dec)-Math.cos(s.dec)*Math.sin(m.dec)*Math.cos(s.ra-m.ra));
+  return {fraction:(1+Math.cos(inc))/2, phase:0.5+0.5*inc*(ang<0?-1:1)/Math.PI}; }
+const phaseName = p => p<.03||p>.97?'New moon':p<.22?'Waxing crescent':p<.28?'First quarter':p<.47?'Waxing gibbous':p<.53?'Full moon':p<.72?'Waning gibbous':p<.78?'Last quarter':'Waning crescent';
+function moonDay(start, lat, lon){
+  const step=6e5, h0=0.133*rad, ev={rise:[],set:[],transit:null,under:null};
+  let prev=moonAlt(start-step,lat,lon), cur=moonAlt(start,lat,lon), max=-9, min=9;
+  for(let t=start; t<=start+864e5; t+=step){
+    const next=moonAlt(t+step,lat,lon);
+    if(prev<h0 && cur>=h0) ev.rise.push(t-step*(cur-h0)/(cur-prev));
+    if(prev>=h0 && cur<h0) ev.set.push(t-step*(h0-cur)/(prev-cur));
+    if(cur>prev && cur>=next && cur>max){max=cur; ev.transit=t;}
+    if(cur<prev && cur<=next && cur<min){min=cur; ev.under=t;}
+    prev=cur; cur=next;
+  }
+  return ev;
+}
+
+/* ---------- time helpers (data is in the location's local time) ---------- */
+let OFF = 0; // utc offset seconds of location
+const toMs = s => { const [d,t='00:00']=s.split('T'); const [Y,M,D]=d.split('-').map(Number); const [h,m]=t.split(':').map(Number); return Date.UTC(Y,M-1,D,h,m)-OFF*1000; };
+const loc = ms => new Date(ms+OFF*1000);
+const hm = ms => { const d=loc(ms); let h=d.getUTCHours(), m=d.getUTCMinutes(); const ap=h<12?'am':'pm'; h=h%12||12; return h+':'+String(m).padStart(2,'0')+ap; };
+const dayName = (s, long) => { const d=new Date(s+'T12:00:00Z'); return d.toLocaleDateString('en-AU',{weekday:long?'long':'short',day:'numeric',month:long?'long':'short',timeZone:'UTC'}); };
+const compass = d => d==null?'':['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(d/22.5)%16];
+const arrow = d => d==null?'':`<svg class="arrow" viewBox="0 0 14 14" style="transform:rotate(${d+180}deg)" aria-hidden="true"><path d="M7 1l4 11-4-3-4 3z" fill="currentColor"/></svg>`;
+const WX = c => c==null?'':c===0?'Clear':c<=2?'Partly cloudy':c===3?'Overcast':c<=48?'Fog':c<=57?'Drizzle':c<=67?'Rain':c<=77?'Snow':c<=82?'Showers':c<=86?'Snow showers':'Thunderstorms';
+
+/* ---------- data ---------- */
+async function getJSON(url){ const r=await fetch(url); if(!r.ok) throw new Error(r.status+' '+(await r.text()).slice(0,140)); return r.json(); }
+async function load(){
+  const {lat, lon} = current;
+  const wx = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&timezone=auto&forecast_days=7&wind_speed_unit=kn`+
+    `&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m`+
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,sunrise,sunset,uv_index_max`;
+  const mar = `https://marine-api.open-meteo.com/v1/marine?latitude=${lat}&longitude=${lon}&timezone=auto&forecast_days=8&cell_selection=sea`+
+    `&hourly=wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_direction,swell_wave_period,sea_level_height_msl,sea_surface_temperature`;
+  const [w, m] = await Promise.all([getJSON(wx), getJSON(mar).catch(()=>null)]);
+  OFF = w.utc_offset_seconds;
+  return build(w, m);
+}
+
+function build(w, m){
+  const H = w.hourly, D = w.daily;
+  const mIdx = {}; if(m) m.hourly.time.forEach((t,i)=>mIdx[t]=i);
+  const MH = m ? m.hourly : null;
+  const mv = (k, t) => { if(!MH) return null; const i=mIdx[t]; return i==null?null:MH[k][i]; };
+  const hasSea = !!(MH && MH.wave_height.some(v=>v!=null));
+  const hasTide = !!(MH && MH.sea_level_height_msl && MH.sea_level_height_msl.filter(v=>v!=null).length>24);
+
+  // tide highs/lows from hourly modelled sea level (parabolic refinement)
+  const tides = [];
+  if(hasTide){
+    const v=MH.sea_level_height_msl, t=MH.time;
+    for(let i=1;i<v.length-1;i++){
+      const a=v[i-1], b=v[i], c=v[i+1]; if(a==null||b==null||c==null) continue;
+      const hi = b>=a && b>c, lo = b<=a && b<c; if(!hi && !lo) continue;
+      const den=a-2*b+c, d=den?(a-c)/(2*den):0;
+      tides.push({type:hi?'High':'Low', ms:toMs(t[i])+d*36e5, h:b-(a-c)*d/4});
+    }
+  }
+  const tideAll = hasTide ? MH.sea_level_height_msl.filter(v=>v!=null) : [];
+  const tideMin = Math.min(...tideAll), tideMax = Math.max(...tideAll);
+
+  const days = D.time.map((day, di) => {
+    const start = toMs(day+'T00:00'), end = start+864e5;
+    const hrs = [];
+    H.time.forEach((t,i) => { if(t.startsWith(day)) hrs.push({
+      t, ms:toMs(t), temp:H.temperature_2m[i], feels:H.apparent_temperature[i], pop:H.precipitation_probability[i], rain:H.precipitation[i],
+      code:H.weather_code[i], cloud:H.cloud_cover[i], p:H.pressure_msl[i], wind:H.wind_speed_10m[i], wdir:H.wind_direction_10m[i], gust:H.wind_gusts_10m[i],
+      wave:mv('wave_height',t), wvdir:mv('wave_direction',t), wvper:mv('wave_period',t), swell:mv('swell_wave_height',t), swdir:mv('swell_wave_direction',t), swper:mv('swell_wave_period',t),
+      tide:mv('sea_level_height_msl',t), sst:mv('sea_surface_temperature',t) }); });
+    const sunrise = toMs(D.sunrise[di]), sunset = toMs(D.sunset[di]);
+    const moon = moonDay(start, current.lat, current.lon), ill = moonIllum(start+432e5);
+    const dayTides = tides.filter(x => x.ms>=start && x.ms<end);
+    const sol = [];
+    if(moon.transit) sol.push({kind:'Major', label:'Moon overhead', ms:moon.transit, half:36e5});
+    if(moon.under) sol.push({kind:'Major', label:'Moon underfoot', ms:moon.under, half:36e5});
+    moon.rise.forEach(ms => sol.push({kind:'Minor', label:'Moonrise', ms, half:18e5}));
+    moon.set.forEach(ms => sol.push({kind:'Minor', label:'Moonset', ms, half:18e5}));
+
+    // hourly bite score
+    const allTides = tides.filter(x => x.ms>=start-6*36e5 && x.ms<end+6*36e5);
+    hrs.forEach(h => {
+      let s = 5, why = [];
+      if(h.wind!=null) s -= Math.max(0, h.wind-10)*0.25;
+      if(h.wave!=null) s -= Math.max(0, h.wave-1.2)*1.5;
+      if(h.pop!=null && h.pop>60) s -= 1;
+      const mid = h.ms + 18e5;
+      for(const x of sol) if(Math.abs(mid-x.ms) <= x.half+18e5){ s += x.kind==='Major'?2.5:1.5; why.push(x.kind.toLowerCase()+' solunar ('+x.label.toLowerCase()+')'); break; }
+      if(Math.abs(mid-sunrise) <= 54e5){ s += 2; why.push('dawn'); }
+      else if(Math.abs(mid-sunset) <= 54e5){ s += 2; why.push('dusk'); }
+      const tc = allTides.find(x => Math.abs(mid-x.ms) <= 54e5);
+      if(tc){ s += 1; why.push('around '+tc.type.toLowerCase()+' tide'); }
+      else if(hasTide) { s += 0.5; why.push('tide running'); }
+      h.score = s; h.why = why;
+    });
+    const best = [], pool = hrs.filter(h => h.ms>=sunrise-2*36e5 && h.ms<=sunset+2*36e5).slice().sort((a,b)=>b.score-a.score);
+    for(const h of pool){ if(best.length>=3) break; if(best.some(b=>Math.abs(b.ms-h.ms)<4*36e5)) continue; if(h.score<4.5 && best.length) break; best.push(h); }
+    best.sort((a,b)=>a.ms-b.ms);
+
+    // day score out of 10
+    const dayH = hrs.filter(h => h.ms>=sunrise-36e5 && h.ms<=sunset+36e5);
+    const avg = (arr,k) => { const v=arr.map(x=>x[k]).filter(x=>x!=null); return v.length?v.reduce((a,b)=>a+b,0)/v.length:null; };
+    const mx = (arr,k) => { const v=arr.map(x=>x[k]).filter(x=>x!=null); return v.length?Math.max(...v):null; };
+    const wAvg = avg(dayH,'wind'), gMax = mx(dayH,'gust'), wvMax = mx(hrs,'wave'), swMax = mx(hrs,'swell');
+    const pStart = hrs[0]?.p, pEnd = hrs[hrs.length-1]?.p, dp = pStart!=null&&pEnd!=null ? pEnd-pStart : 0;
+    const range = dayTides.length>1 ? Math.max(...dayTides.map(x=>x.h))-Math.min(...dayTides.map(x=>x.h)) : null;
+    const parts = {
+      wind: wAvg==null?1.5: wAvg<=8?3: wAvg<=12?2.5: wAvg<=16?1.5: wAvg<=20?0.75:0,
+      sea: !hasSea?1.8: wvMax<=0.8?2.5: wvMax<=1.3?2: wvMax<=2?1.2: wvMax<=2.8?0.5:0,
+      rain: D.precipitation_sum[di]<1?1.5: D.precipitation_sum[di]<5?1: D.precipitation_sum[di]<15?0.5:0,
+      pressure: dp>=-4 && dp<=1.5 ? 1 : dp>3 ? 0.3 : 0.5,
+      moon: Math.abs(Math.cos(2*Math.PI*ill.phase)),
+      tide: range==null?0.5: Math.min(range/1.4,1)
+    };
+    const score = Math.max(0, Math.min(10, Object.values(parts).reduce((a,b)=>a+b,0)));
+    return {day, di, start, hrs, sunrise, sunset, moon, ill, sol, tides:dayTides, best, score, parts, wAvg, gMax, wvMax, swMax, dp, range,
+      code:D.weather_code[di], tmax:D.temperature_2m_max[di], tmin:D.temperature_2m_min[di], rain:D.precipitation_sum[di], pop:D.precipitation_probability_max[di],
+      wmax:D.wind_speed_10m_max[di], wdir:D.wind_direction_10m_dominant[di], uv:D.uv_index_max[di], sst:avg(hrs,'sst'), pAvg:avg(hrs,'p') };
+  });
+  return {days, hasSea, hasTide, tideMin, tideMax, tz:w.timezone_abbreviation||w.timezone, fetched:Date.now(),
+          gridLat:w.latitude, gridLon:w.longitude, seaLat:m?.latitude, seaLon:m?.longitude};
+}
+
+const grade = s => s>=7.5?['Excellent','good']:s>=6?['Good','good']:s>=4.5?['Fair','fair']:['Poor','poor'];
+
+/* ---------- render ---------- */
+function renderHeader(){
+  $('#locName').textContent = current.name;
+  $('#locMeta').textContent = `${current.lat.toFixed(4)}, ${current.lon.toFixed(4)}` + (data ? ` · times in ${data.tz} · updated ${new Date(data.fetched).toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'})}` : '');
+  const isSaved = saved.some(s => same(s, current));
+  $('#saveCur').textContent = isSaved ? 'Saved ✓' : 'Save location';
+  $('#saveCur').disabled = isSaved;
+  $('#chips').innerHTML = saved.length ? saved.map((s,i) => `<div class="chip${same(s,current)?' on':''}"><button type="button" data-i="${i}" data-act="go">${esc(s.name)}</button><button type="button" class="x" data-i="${i}" data-act="del" aria-label="Delete ${esc(s.name)}">×</button></div>`).join('')
+    : `<span class="hint">Saved locations will appear here.</span>`;
+  const {lat, lon} = current;
+  $('#links').innerHTML = [
+    ['Windy', `https://www.windy.com/${lat.toFixed(3)}/${lon.toFixed(3)}?${lat.toFixed(3)},${lon.toFixed(3)},10`],
+    ['BOM marine & ocean', 'https://www.bom.gov.au/marine/'],
+    ['BOM tide predictions', 'https://www.bom.gov.au/australia/tides/'],
+    ['Manly Hydraulics Lab (wave & tide data)', 'https://mhl.nsw.gov.au/Data-Tide'],
+    ['WillyWeather', 'https://www.willyweather.com.au/'],
+  ].map(([t,u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>`).join('');
+}
+const same = (a,b) => Math.abs(a.lat-b.lat)<1e-4 && Math.abs(a.lon-b.lon)<1e-4;
+
+function renderDays(){
+  $('#days').innerHTML = data.days.map((d,i) => { const [g,c]=grade(d.score); return `
+    <button class="day${i===selDay?' on':''}" role="tab" aria-selected="${i===selDay}" data-i="${i}" type="button">
+      <span class="d">${i===0?'Today':esc(dayName(d.day))}</span>
+      <span class="sc"><b class="g-${c}">${fx(d.score,1)}</b><span class="g-${c}">${g}</span></span>
+      <span class="bar"><i class="bg-${c}" style="width:${d.score*10}%"></i></span>
+      <small><span>${fx(d.tmin)}–${fx(d.tmax)}°</span><span>${d.pop!=null?d.pop+'% rain':''}</span></small>
+      <small><span>${arrow(d.wdir)}${fx(d.wAvg)} kn</span><span>${data.hasSea?fx(d.wvMax,1)+' m':''}</span></small>
+    </button>`; }).join('');
+}
+
+function verdictText(d){
+  const bits = [];
+  bits.push(WX(d.code));
+  bits.push(d.wAvg<=10?'light winds':d.wAvg<=16?'moderate '+compass(d.wdir)+' winds':'fresh to strong '+compass(d.wdir)+' winds'+(d.gMax?` gusting to ${fx(d.gMax)} kn`:''));
+  if(data.hasSea) bits.push(d.wvMax<=1?'calm seas':d.wvMax<=2?'moderate seas':'rough seas ('+fx(d.wvMax,1)+' m)');
+  if(Math.abs(Math.cos(2*Math.PI*d.ill.phase))>0.85) bits.push(phaseName(d.ill.phase).toLowerCase()+' — stronger tides and bite periods');
+  if(d.dp<-4) bits.push('pressure falling quickly');
+  let s = bits.join(', ');
+  return s.charAt(0).toUpperCase()+s.slice(1)+'.';
+}
+
+function renderDetail(){
+  const d = data.days[selDay], [g,c] = grade(d.score);
+  const stats = [
+    ['Wind (daylight avg)', `${fx(d.wAvg)}<em>kn ${compass(d.wdir)}</em>`],
+    ['Gusts', `${fx(d.gMax)}<em>kn</em>`],
+    data.hasSea && ['Waves (max)', `${fx(d.wvMax,1)}<em>m</em>`],
+    data.hasSea && ['Swell (max)', `${fx(d.swMax,1)}<em>m</em>`],
+    ['Rain', `${fx(d.rain,1)}<em>mm · ${d.pop??'–'}%</em>`],
+    ['Air temp', `${fx(d.tmin)}–${fx(d.tmax)}<em>°C</em>`],
+    data.hasSea && d.sst!=null && ['Water temp', `${fx(d.sst,1)}<em>°C</em>`],
+    ['Pressure', `${fx(d.pAvg)}<em>hPa ${d.dp>1.5?'↑':d.dp<-1.5?'↓':'→'}</em>`],
+    ['UV max', `${fx(d.uv)}`],
+    ['Moon', `${Math.round(d.ill.fraction*100)}<em>% · ${phaseName(d.ill.phase)}</em>`],
+  ].filter(Boolean);
+  const best = d.best.length ? d.best.map(h => `<li><span class="t">${hm(h.ms-36e5)}–${hm(h.ms+2*36e5)}</span><span><b>${h.why.length?esc(h.why.slice(0,2).join(' + ')):'Settled conditions'}</b><br><span class="why">${fx(h.wind)} kn ${compass(h.wdir)}${h.wave!=null?' · '+fx(h.wave,1)+' m sea':''}${h.pop!=null?' · '+h.pop+'% rain':''}</span></span></li>`).join('')
+    : '<li><span class="why">No standout windows — conditions are against you most of the day.</span></li>';
+  const tideRows = d.tides.length ? d.tides.map(x => `<dt>${x.type}</dt><dd>${hm(x.ms)} · ${fx(x.h,2)} m</dd>`).join('') : '<dt>Tides</dt><dd>Not available here</dd>';
+  const solRows = d.sol.slice().sort((a,b)=>a.ms-b.ms).map(x => `<dt>${x.kind} · ${x.label}</dt><dd>${hm(x.ms-x.half)}–${hm(x.ms+x.half)}</dd>`).join('');
+  const hrOpts = sel => Array.from({length:24}, (_,i) => `<option value="${i}"${i===sel?' selected':''}>${i===0?'12am':i===12?'12pm':i<12?i+'am':(i-12)+'pm'}</option>`).join('');
+  const rows = d.hrs.filter(h => { const hr = +h.t.slice(11,13); return hr>=hrFrom && hr<=hrTo; }).map(h => `<tr class="${h.ms<d.sunrise-36e5||h.ms>d.sunset?'night':''}">
+     <td>${hm(h.ms)}</td><td>${esc(WX(h.code))}</td><td>${fx(h.temp)}°</td><td>${h.pop??'–'}%</td><td>${fx(h.rain,1)}</td>
+     <td>${arrow(h.wdir)}${compass(h.wdir)} ${fx(h.wind)}</td><td>${fx(h.gust)}</td>
+     ${data.hasSea?`<td>${fx(h.wave,1)}</td><td>${h.swell!=null?arrow(h.swdir)+fx(h.swell,1)+' @ '+fx(h.swper)+'s':'–'}</td>`:''}
+     ${data.hasTide?`<td>${fx(h.tide,2)}</td>`:''}<td>${fx(h.p)}</td><td><span class="g-${grade(h.score+1.5)[1]}">${fx(Math.max(0,Math.min(10,h.score+1.5)),1)}</span></td></tr>`).join('');
+  $('#detail').innerHTML = `
+  <section class="panel">
+    <div class="head"><div><h2>${esc(dayName(d.day,true))} · <span class="g-${c}">${g} ${fx(d.score,1)}/10</span></h2>
+      <p class="verdict">${esc(verdictText(d))}</p></div></div>
+    <div class="stats">${stats.map(([k,v])=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`).join('')}</div>
+    <div class="grid2">
+      <div>
+        <h3>${data.hasTide?'Tide, daylight & bite times':'Daylight & bite times'}</h3>
+        <div class="fig"><svg id="tideSvg" role="img" aria-label="Tide chart for the day"></svg></div>
+        <div class="legend">${data.hasTide?'<span><i style="background:var(--sea)"></i>Tide height (m)</span>':''}<span><i style="background:rgba(255,106,43,.35)"></i>Major solunar</span><span><i style="background:rgba(255,106,43,.16)"></i>Minor solunar</span><span><i style="background:var(--night)"></i>Night</span></div>
+      </div>
+      <div>
+        <h3>Best times to fish</h3><ul class="best">${best}</ul>
+        <h3 style="margin-top:18px">Tides</h3><dl class="kv">${tideRows}</dl>
+        <h3 style="margin-top:18px">Sun & moon</h3>
+        <dl class="kv"><dt>Sunrise</dt><dd>${hm(d.sunrise)}</dd><dt>Sunset</dt><dd>${hm(d.sunset)}</dd>${solRows}</dl>
+      </div>
+    </div>
+  </section>
+  <section class="panel">
+    <h3>Wind${data.hasSea?' & sea':''}</h3>
+    <div class="fig short"><svg id="windSvg" role="img" aria-label="Wind and wave chart"></svg></div>
+    <div class="legend"><span><i style="background:var(--ink)"></i>Wind (kn)</span><span><i style="background:var(--mute)"></i>Gusts (kn)</span>${data.hasSea?'<span><i style="background:var(--sea)"></i>Wave height (m)</span><span><i style="background:var(--accent)"></i>Swell (m)</span>':''}<span><i style="background:rgba(80,140,255,.35)"></i>Rain chance</span></div>
+  </section>
+  <section class="panel">
+    <div class="head" style="margin-bottom:6px"><h3 style="margin:0">Hour by hour</h3>
+      <div class="hrsel"><label for="hrFrom">From</label><select id="hrFrom">${hrOpts(hrFrom)}</select><label for="hrTo">to</label><select id="hrTo">${hrOpts(hrTo)}</select>
+      <button class="btn plain" type="button" id="hrAll" style="min-height:40px">${hrFrom===0&&hrTo===23?'5am–9pm':'All day'}</button></div></div>
+    <div class="scroll"><table><thead><tr><th>Time</th><th>Sky</th><th>Temp</th><th>Rain</th><th>mm</th><th>Wind kn</th><th>Gust</th>${data.hasSea?'<th>Sea m</th><th>Swell m</th>':''}${data.hasTide?'<th>Tide m</th>':''}<th>hPa</th><th>Bite</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${!data.hasSea?'<p class="note">No marine data for this point — it may be inland. Drop the pin on the water for wave, swell and tide forecasts.</p>':''}
+  </section>`;
+  const setHrs = (a, b) => { hrFrom = Math.min(a,b); hrTo = Math.max(a,b); store.set('hours', [hrFrom, hrTo]); renderDetail(); };
+  $('#hrFrom').onchange = e => setHrs(+e.target.value, hrTo);
+  $('#hrTo').onchange = e => setHrs(hrFrom, +e.target.value);
+  $('#hrAll').onclick = () => hrFrom===0&&hrTo===23 ? setHrs(5,21) : setHrs(0,23);
+  draw();
+}
+
+/* ---------- charts ---------- */
+function axisX(d, W, H, pad){
+  const X = ms => pad.l + (ms-d.start)/864e5*(W-pad.l-pad.r);
+  let s = '';
+  for(let h=0; h<=24; h+=3){ const x=X(d.start+h*36e5); if(W<520 && h%6) continue;
+    s += `<line x1="${x}" x2="${x}" y1="${pad.t}" y2="${H-pad.b}" stroke="var(--line)"/><text x="${x}" y="${H-pad.b+16}" font-size="12" fill="var(--mute)" text-anchor="middle">${h===0||h===24?'12am':h===12?'12pm':h<12?h+'am':(h-12)+'pm'}</text>`; }
+  return {X, s};
+}
+function nightBands(d, X, pad, H){
+  const bands = [[d.start, d.sunrise], [d.sunset, d.start+864e5]];
+  return bands.map(([a,b]) => `<rect x="${X(a)}" y="${pad.t}" width="${Math.max(0,X(b)-X(a))}" height="${H-pad.t-pad.b}" fill="var(--night)"/>`).join('');
+}
+function nowLine(d, X, pad, H){
+  const n = Date.now(); if(n<d.start || n>d.start+864e5) return '';
+  const x = X(n); return `<line x1="${x}" x2="${x}" y1="${pad.t-4}" y2="${H-pad.b}" stroke="var(--accent)" stroke-width="2" stroke-dasharray="3 3"/><text x="${x+4}" y="${pad.t+8}" font-size="11" fill="var(--accent)">now</text>`;
+}
+function drawTide(){
+  const s = $('#tideSvg'); if(!s) return; const d = data.days[selDay];
+  const W = s.clientWidth, H = s.clientHeight, pad = {l:40, r:12, t:22, b:26};
+  const {X, s:ax} = axisX(d, W, H, pad);
+  let out = nightBands(d, X, pad, H) + ax;
+  out += d.sol.map(x => `<rect x="${X(x.ms-x.half)}" y="${pad.t}" width="${X(x.ms+x.half)-X(x.ms-x.half)}" height="${H-pad.t-pad.b}" fill="${x.kind==='Major'?'rgba(255,106,43,.35)':'rgba(255,106,43,.16)'}"/>`).join('');
+  if(data.hasTide){
+    const lo = Math.floor((data.tideMin-0.1)*10)/10, hi = Math.ceil((data.tideMax+0.1)*10)/10;
+    const Y = v => pad.t + (hi-v)/(hi-lo)*(H-pad.t-pad.b);
+    for(let v=Math.ceil(lo*2)/2; v<=hi; v+=0.5) out += `<text x="${pad.l-6}" y="${Y(v)+4}" font-size="12" fill="var(--mute)" text-anchor="end">${v.toFixed(1)}</text><line x1="${pad.l}" x2="${W-pad.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" stroke-dasharray="2 4"/>`;
+    // smooth curve: hourly points of this day + neighbours
+    const all = data.days.flatMap(x=>x.hrs).filter(h=>h.tide!=null && h.ms>=d.start-36e5 && h.ms<=d.start+864e5+36e5);
+    if(all.length>2){
+      const pts = all.map(h=>[X(h.ms), Y(h.tide)]);
+      let path = `M${pts[0][0]},${pts[0][1]}`;
+      for(let i=0;i<pts.length-1;i++){ const p0=pts[i-1]||pts[i], p1=pts[i], p2=pts[i+1], p3=pts[i+2]||p2;
+        path += ` C${p1[0]+(p2[0]-p0[0])/6},${p1[1]+(p2[1]-p0[1])/6} ${p2[0]-(p3[0]-p1[0])/6},${p2[1]-(p3[1]-p1[1])/6} ${p2[0]},${p2[1]}`; }
+      out += `<defs><clipPath id="clipT"><rect x="${pad.l}" y="0" width="${W-pad.l-pad.r}" height="${H}"/></clipPath></defs>`;
+      out += `<g clip-path="url(#clipT)"><path d="${path} L${pts[pts.length-1][0]},${H-pad.b} L${pts[0][0]},${H-pad.b}Z" fill="var(--seafill)"/><path d="${path}" fill="none" stroke="var(--sea)" stroke-width="3"/></g>`;
+    }
+    out += d.tides.map(x => { const px=X(x.ms), py=Y(x.h), up=x.type==='High';
+      const anchor = px<pad.l+40?'start':px>W-pad.r-40?'end':'middle';
+      return `<circle cx="${px}" cy="${py}" r="5" fill="var(--card)" stroke="var(--sea)" stroke-width="2.5"/><text x="${px}" y="${up?py-11:py+20}" font-size="12" font-weight="600" fill="var(--ink)" text-anchor="${anchor}">${up?'H':'L'} ${hm(x.ms)} ${fx(x.h,1)}m</text>`; }).join('');
+  } else {
+    out += `<text x="${(W)/2}" y="${H/2}" text-anchor="middle" fill="var(--mute)" font-size="14">No tide data for this location</text>`;
+  }
+  out += nowLine(d, X, pad, H);
+  s.innerHTML = out;
+}
+function drawWind(){
+  const s = $('#windSvg'); if(!s) return; const d = data.days[selDay];
+  const W = s.clientWidth, H = s.clientHeight, pad = {l:36, r:data.hasSea?36:12, t:14, b:26};
+  const {X, s:ax} = axisX(d, W, H, pad);
+  const wMax = Math.max(15, ...data.days.flatMap(x=>x.hrs.map(h=>h.gust||0))), wTop = Math.ceil(wMax/5)*5;
+  const sMax = data.hasSea ? Math.max(1, ...data.days.flatMap(x=>x.hrs.map(h=>Math.max(h.wave||0,h.swell||0)))) : 1, sTop = Math.ceil(sMax*2)/2;
+  const Y = v => pad.t + (1-v/wTop)*(H-pad.t-pad.b), Ys = v => pad.t + (1-v/sTop)*(H-pad.t-pad.b);
+  let out = nightBands(d, X, pad, H) + ax;
+  const bw = (W-pad.l-pad.r)/24;
+  out += d.hrs.map(h => h.pop ? `<rect x="${X(h.ms)}" y="${H-pad.b-(h.pop/100)*(H-pad.t-pad.b)*0.35}" width="${bw-1}" height="${(h.pop/100)*(H-pad.t-pad.b)*0.35}" fill="rgba(80,140,255,.3)"/>` : '').join('');
+  for(let v=0; v<=wTop; v+=wTop>30?10:5) out += `<text x="${pad.l-6}" y="${Y(v)+4}" font-size="12" fill="var(--mute)" text-anchor="end">${v}</text>`;
+  if(data.hasSea) for(let v=0; v<=sTop+1e-9; v+=sTop>3?1:0.5) out += `<text x="${W-pad.r+6}" y="${Ys(v)+4}" font-size="12" fill="var(--sea)">${v}</text>`;
+  const line = (k, Yf, col, w, dash='') => { const p = d.hrs.filter(h=>h[k]!=null).map(h=>`${X(h.ms+18e5)},${Yf(h[k])}`); return p.length?`<polyline points="${p.join(' ')}" fill="none" stroke="${col}" stroke-width="${w}" stroke-dasharray="${dash}" stroke-linejoin="round"/>`:''; };
+  out += line('gust', Y, 'var(--mute)', 1.5, '4 3') + line('wind', Y, 'var(--ink)', 2.5);
+  if(data.hasSea) out += line('wave', Ys, 'var(--sea)', 2.5) + line('swell', Ys, 'var(--accent)', 2, '6 3');
+  if(W>=520) out += d.hrs.filter((h,i)=>i%3===1).map(h => `<g transform="translate(${X(h.ms+18e5)},${Y(h.wind)-14}) rotate(${h.wdir+180})"><path d="M0,-6 L4,5 L0,2 L-4,5Z" fill="var(--ink)"/></g>`).join('');
+  out += nowLine(d, X, pad, H);
+  s.innerHTML = out;
+}
+const draw = () => { drawTide(); drawWind(); };
+const ro = new ResizeObserver(() => data && draw());
+ro.observe(document.body);
+
+/* ---------- live wave buoys (AODN near-real-time feed: MHL, IMOS, NSW DCCEEW, QLD) ---------- */
+const MHL_CODES = {'Sydney':'SYDDOW','Port Kembla':'PTKMOW','Batemans Bay':'BATBOW','Eden':'EDENOW','Byron Bay':'BYRBOW','Coffs Harbour':'COFHOW','Crowdy Head':'CRHDOW'};
+const km = (a,b,c,d) => { const R=6371, dl=(c-a)*rad, dn=(d-b)*rad; const x=Math.sin(dl/2)**2+Math.cos(a*rad)*Math.cos(c*rad)*Math.sin(dn/2)**2; return 2*R*Math.asin(Math.sqrt(x)); };
+const owner = s => /Manly/i.test(s)?'Manly Hydraulics Lab':/IMOS/i.test(s)?'IMOS':/New South Wales/i.test(s)?'NSW DCCEEW':/Queensland/i.test(s)?'QLD Govt':/Bureau/i.test(s)?'BOM':(s||'');
+const ago = ms => { const m = Math.round((Date.now()-ms)/6e4); return m<60 ? m+' min ago' : (m/60).toFixed(m<600?1:0)+' h ago'; };
+let buoyToken = 0;
+async function loadBuoys(force){
+  const el = $('#buoys'), tok = ++buoyToken, {lat, lon} = current;
+  const cached = store.get('buoys', null);
+  if(!force && cached && same(cached, current) && Date.now()-cached.t < 20*6e4) return renderBuoys(cached.sites, cached.t);
+  el.innerHTML = `<h3>Live wave buoys</h3><p class="note">Loading the latest buoy readings near this spot… usually a few seconds, occasionally up to a minute.</p>`;
+  const since = new Date(Date.now()-24*36e5).toISOString().slice(0,19)+'Z';
+  const cql = `TIME>'${since}' AND LATITUDE>${(lat-3).toFixed(2)} AND LATITUDE<${(lat+3).toFixed(2)} AND LONGITUDE>${(lon-3).toFixed(2)} AND LONGITUDE<${(lon+3).toFixed(2)}`;
+  const url = 'https://geoserver-123.aodn.org.au/geoserver/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=aodn:aodn_wave_nrt_v2_timeseries_data&outputFormat=application/json'+
+    '&propertyName=site_name,institution,TIME,LATITUDE,LONGITUDE,WSSH,WHTH,WMXH,WPPE,WPDI,SSWMD&CQL_FILTER='+encodeURIComponent(cql);
+  const ctl = new AbortController(), timer = setTimeout(()=>ctl.abort(), 120000);
+  try {
+    const r = await fetch(url, {signal:ctl.signal}); if(!r.ok) throw new Error('HTTP '+r.status);
+    const j = await r.json(); if(tok !== buoyToken) return;
+    const by = {};
+    for(const f of j.features || []){ const p = f.properties, h = p.WSSH ?? p.WHTH; if(h==null || h<=0) continue;
+      (by[p.site_name] ??= []).push({ms:Date.parse(p.TIME), h, max:p.WMXH>0?p.WMXH:null, per:p.WPPE>0?p.WPPE:null, dir:p.WPDI>0?p.WPDI:(p.SSWMD>0?p.SSWMD:null), lat:p.LATITUDE, lon:p.LONGITUDE, inst:p.institution}); }
+    const sites = Object.entries(by).map(([name, s]) => { s.sort((a,b)=>a.ms-b.ms); const L = s[s.length-1];
+      return {name, inst:owner(L.inst), dist:km(lat,lon,L.lat,L.lon), latest:L, series:s.map(x=>[x.ms,x.h])}; })
+      .filter(s => s.dist <= 350).sort((a,b)=>a.dist-b.dist).slice(0,4);
+    const t = Date.now(); store.set('buoys', {lat, lon, t, sites});
+    renderBuoys(sites, t);
+  } catch(err){
+    if(tok !== buoyToken) return;
+    el.innerHTML = `<h3>Live wave buoys</h3><p class="note err">Couldn't load buoy readings (${esc(err.name==='AbortError'?'timed out':err.message)}).</p><button class="btn plain" type="button" id="buoyRetry">Try again</button>`;
+    $('#buoyRetry').onclick = () => loadBuoys(true);
+  } finally { clearTimeout(timer); }
+}
+function spark(series){
+  if(series.length<2) return '';
+  const t0 = series[0][0], t1 = series[series.length-1][0], hs = series.map(x=>x[1]), lo = Math.min(...hs)*0.9, hi = Math.max(...hs)*1.05 || 1;
+  const pts = series.map(([t,h]) => `${((t-t0)/((t1-t0)||1)*200).toFixed(1)},${(40-(h-lo)/((hi-lo)||1)*36).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 200 42" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--sea)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function renderBuoys(sites, t){
+  const el = $('#buoys');
+  const cards = sites.map(s => { const L = s.latest, prev = s.series.length>3 ? s.series[s.series.length-4][1] : null;
+    const trend = prev==null ? '' : L.h-prev>0.15 ? ' · building' : prev-L.h>0.15 ? ' · easing' : ' · steady';
+    return `<div class="buoy"><div><h4>${esc(s.name)}</h4><div class="sub">${esc(s.inst)} · ${fx(s.dist)} km away</div></div>
+      <div class="big">${fx(L.h,1)}<em>m significant${esc(trend)}</em></div>
+      <dl>${L.max?`<dt>Max wave</dt><dd>${fx(L.max,1)} m</dd>`:''}${L.per?`<dt>Peak period</dt><dd>${fx(L.per,1)} s</dd>`:''}${L.dir?`<dt>From</dt><dd>${arrow(L.dir)}${compass(L.dir)} (${fx(L.dir)}°)</dd>`:''}
+      <dt>Reading</dt><dd>${new Date(L.ms).toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'})} · ${ago(L.ms)}</dd></dl>
+      ${spark(s.series)}<div class="sub">Last 24 hours</div>
+      ${MHL_CODES[s.name]?`<a href="https://mhl.nsw.gov.au/Station-${MHL_CODES[s.name]}" target="_blank" rel="noopener">MHL station page ↗</a>`:''}</div>`; }).join('');
+  el.innerHTML = `<div class="head" style="margin-bottom:10px"><h3 style="margin:0">Live wave buoys</h3><button class="btn plain" type="button" id="buoyRefresh" style="min-height:40px">Refresh</button></div>
+    ${sites.length ? `<div class="buoys">${cards}</div>` : '<p class="note">No wave buoys reporting within 350 km of this spot.</p>'}
+    <p class="note">Measured readings from Manly Hydraulics Lab, IMOS and state government buoys via the Australian Ocean Data Network's near-real-time feed. Readings usually arrive 1–3 hours after they're taken. Checked ${new Date(t).toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'})}.</p>`;
+  $('#buoyRefresh').onclick = () => loadBuoys(true);
+}
+
+/* ---------- flow ---------- */
+async function refresh(){
+  renderHeader();
+  $('#detail').innerHTML = '<div class="status">Fetching the forecast…</div>';
+  $('#days').innerHTML = '';
+  loadBuoys();
+  try { data = await load(); selDay = 0; renderHeader(); renderDays(); renderDetail(); }
+  catch(err){ $('#detail').innerHTML = `<div class="status err">Couldn't load the forecast (${esc(err.message)}). Check your connection and try again. <button class="btn plain" type="button" id="retry">Retry</button></div>`;
+    $('#retry').onclick = refresh; }
+}
+function setLocation(l){ current = {name:l.name, lat:+l.lat, lon:+l.lon}; store.set('current', current); refresh(); }
+function saveLocation(l){ if(!saved.some(s=>same(s,l))){ saved.push({name:l.name, lat:+l.lat, lon:+l.lon}); store.set('saved', saved); } renderHeader(); }
+
+$('#days').addEventListener('click', e => { const b = e.target.closest('.day'); if(!b) return; selDay = +b.dataset.i; renderDays(); renderDetail(); });
+$('#days').addEventListener('keydown', e => { if(!['ArrowLeft','ArrowRight'].includes(e.key)) return; selDay = Math.max(0, Math.min(6, selDay+(e.key==='ArrowRight'?1:-1))); renderDays(); renderDetail(); $('#days .day.on').focus(); });
+$('#saveCur').onclick = () => saveLocation(current);
+
+let toastTimer, lastDeleted;
+$('#chips').addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]'); if(!b) return; const i = +b.dataset.i;
+  if(b.dataset.act==='go') setLocation(saved[i]);
+  else { lastDeleted = {loc:saved[i], i}; saved.splice(i,1); store.set('saved', saved); renderHeader();
+    $('#toastMsg').textContent = `Deleted ${lastDeleted.loc.name}`; $('#toast').classList.add('open');
+    clearTimeout(toastTimer); toastTimer = setTimeout(()=>$('#toast').classList.remove('open'), 6000); }
+});
+$('#toastUndo').onclick = () => { if(lastDeleted){ saved.splice(lastDeleted.i, 0, lastDeleted.loc); store.set('saved', saved); lastDeleted = null; renderHeader(); } $('#toast').classList.remove('open'); };
+
+/* ---------- map picker ---------- */
+let map, pin, pinLoc = null, ring = [];
+function openMap(){
+  $('#modal').classList.add('open');
+  if(!map){
+    map = L.map('map').setView([current.lat, current.lon], 11);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18, attribution:'© OpenStreetMap contributors'}).addTo(map);
+    map.on('click', ev => placePin(ev.latlng.lat, ev.latlng.lng, null));
+  }
+  ring.forEach(r=>r.remove()); ring = saved.map(s => L.circleMarker([s.lat,s.lon], {radius:6, color:'#0b2a3c', weight:2, fillColor:'#3fb3c4', fillOpacity:.9}).addTo(map).bindTooltip(s.name).on('click', ()=>placePin(s.lat, s.lon, s.name)));
+  setTimeout(() => { map.invalidateSize(); map.setView([current.lat, current.lon], map.getZoom()); placePin(current.lat, current.lon, current.name); }, 60);
+  $('#q').focus();
+}
+function closeMap(){ $('#modal').classList.remove('open'); $('#openMap').focus(); }
+async function placePin(lat, lon, name){
+  pinLoc = {lat, lon, name: name || ''};
+  if(!pin) pin = L.circleMarker([lat,lon], {radius:10, color:'#fff', weight:3, fillColor:'#ff6a2b', fillOpacity:1}).addTo(map);
+  else pin.setLatLng([lat,lon]);
+  $('#pinCoords').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  $('#usePin').disabled = $('#savePin').disabled = false;
+  $('#pinName').value = name || 'Looking up name…';
+  if(!name){
+    const nm = await reverse(lat, lon);
+    if(pinLoc && pinLoc.lat===lat && pinLoc.lon===lon){ pinLoc.name = nm; if($('#pinName').value==='Looking up name…') $('#pinName').value = nm; }
+  }
+}
+async function reverse(lat, lon){
+  try { const j = await getJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&accept-language=en&lat=${lat}&lon=${lon}`);
+    const a = j.address || {}; const place = a.suburb || a.town || a.village || a.city || a.locality || a.county || j.name;
+    const st = a.state ? a.state.replace('New South Wales','NSW').replace('Queensland','QLD').replace('Victoria','VIC').replace('Tasmania','TAS').replace('Western Australia','WA').replace('South Australia','SA').replace('Northern Territory','NT') : '';
+    if(place) return place + (st ? ', '+st : ''); } catch {}
+  return `Spot ${lat.toFixed(3)}, ${lon.toFixed(3)}`;
+}
+const pinPayload = () => ({...pinLoc, name: $('#pinName').value.trim() && $('#pinName').value!=='Looking up name…' ? $('#pinName').value.trim() : pinLoc.name || `Spot ${pinLoc.lat.toFixed(3)}, ${pinLoc.lon.toFixed(3)}`});
+$('#usePin').onclick = () => { if(!pinLoc) return; setLocation(pinPayload()); closeMap(); };
+$('#savePin').onclick = () => { if(!pinLoc) return; const p = pinPayload(); saveLocation(p); setLocation(p); closeMap(); };
+$('#openMap').onclick = openMap;
+$('#closeMap').onclick = closeMap;
+$('#modal').addEventListener('click', e => { if(e.target.id==='modal') closeMap(); });
+document.addEventListener('keydown', e => { if(e.key==='Escape' && $('#modal').classList.contains('open')) closeMap(); });
+$('#searchForm').addEventListener('submit', async e => {
+  e.preventDefault(); const q = $('#q').value.trim(); if(!q) return;
+  $('#results').innerHTML = '<small>Searching…</small>';
+  try {
+    const j = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&name=${encodeURIComponent(q)}`);
+    const r = (j.results||[]).sort((a,b)=>(b.country_code==='AU')-(a.country_code==='AU'));
+    $('#results').innerHTML = r.length ? r.map((x,i)=>`<button type="button" data-i="${i}">${esc(x.name)}<br><small>${esc([x.admin1,x.country].filter(Boolean).join(', '))}</small></button>`).join('') : '<small>No matches — try a nearby town, or tap the map.</small>';
+    $('#results').onclick = ev => { const b = ev.target.closest('button'); if(!b) return; const x = r[+b.dataset.i];
+      map.setView([x.latitude, x.longitude], 12); placePin(x.latitude, x.longitude, x.name + (x.admin1 ? ', '+x.admin1.replace('New South Wales','NSW') : '')); };
+  } catch(err){ $('#results').innerHTML = `<small class="err">Search failed (${esc(err.message)})</small>`; }
+});
+
+refresh();
+}
+</script>
+</body>
+</html>
